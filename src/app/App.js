@@ -10,7 +10,7 @@
 import { Workspace, SourceDocument } from "../workspace/Workspace.js";
 import { TextModelProvider } from "../workspace/TextModelProvider.js";
 import { TextModelEditor, ModelEditError } from "../workspace/TextModelEditor.js";
-import { OpenSysmlEngine } from "../engine/OpenSysmlEngine.js";
+import { SysmlEngine } from "../engine/SysmlEngine.js";
 import { LocalFileRepository } from "../repository/LocalFileRepository.js";
 import { CancelledError } from "../repository/ModelRepository.js";
 import { FeatureModel, FeatureTree, Feature, FeatureConfiguration, FeatureConstraint } from "../pleml/model.js";
@@ -42,7 +42,7 @@ export class App {
         this.config = config;
         this.workspace = new Workspace();
         this.repository = new LocalFileRepository();
-        this.engine = new OpenSysmlEngine(config.engine);
+        this.engine = new SysmlEngine(config.engine);
         this.provider = new TextModelProvider(this.engine, { libraryNames: [config.library.name] });
         this.activeName = null;
         this.analysis = null;       // { result, revision }
@@ -90,53 +90,54 @@ export class App {
     async startEngine() {
         const engineStatus = $("#engine-status");
         engineStatus.classList.remove("error");
-        engineStatus.textContent = "Loading OpenSysML…";
+        engineStatus.textContent = "Loading SysML engine…";
         this.engineError = null;
-        this.renderModelViews("Starting the OpenSysML engine…");
+        this.renderModelViews("Starting the SysML engine…");
+        const downloaded = new Map();
         try {
             const info = await this.engine.start(p => {
-                if (p.stage === "download" && p.label === "OpenSysML engine") {
-                    engineStatus.textContent = p.total
-                        ? `Loading OpenSysML… ${Math.round(100 * p.loaded / p.total)} %`
-                        : `Loading OpenSysML… ${(p.loaded / 1048576).toFixed(1)} MB`;
+                if (p.stage === "download") {
+                    downloaded.set(p.label, p.loaded);
+                    const total = [...downloaded.values()].reduce((sum, n) => sum + n, 0);
+                    engineStatus.textContent = `Loading SysML engine… ${(total / 1048576).toFixed(1)} MB`;
                 } else if (p.stage === "start") {
-                    engineStatus.textContent = "Starting OpenSysML…";
+                    engineStatus.textContent = "Starting SysML engine…";
                 }
             });
             this.engineReady = true;
-            engineStatus.textContent = `OpenSysML ${info.version}`;
-            engineStatus.title = `OpenSysML WebAssembly engine (Apache License 2.0), running in your browser; loaded from ${info.source}. Click for details.`;
+            engineStatus.textContent = `SysML engine ${info.version}`;
+            engineStatus.title = `sysmlv2 ${info.version} (Open-MBEE sysml-toolkit), running in your browser; loaded from ${info.source}. Click for details.`;
             await this.check();
         } catch (e) {
             this.engineError = e.message;
-            engineStatus.textContent = "OpenSysML not available – details";
+            engineStatus.textContent = "SysML engine not available – details";
             engineStatus.title = "Click for the reason and what to do";
             engineStatus.classList.add("error");
-            this.renderModelViews("The OpenSysML engine could not be started. Click “OpenSysML not available” in the toolbar for details.");
-            this.status(`The OpenSysML engine could not be started: ${e.message.split("\n")[0]}`, "error");
+            this.renderModelViews("The SysML engine could not be started. Click “SysML engine not available” in the toolbar for details.");
+            this.status(`The SysML engine could not be started: ${e.message.split("\n")[0]}`, "error");
         }
     }
 
     showEngineDetails() {
         if (!this.engineError) {
-            infoDialog("OpenSysML engine", [
-                `Version ${this.engine.version}, loaded from ${this.engine.source}.`,
-                "The engine runs in your browser; your model is not uploaded.",
-                "OpenSysML: Apache License 2.0 (Open-MBEE). Go runtime: BSD license (The Go Authors).",
+            infoDialog("SysML engine", [
+                `sysmlv2 ${this.engine.version} of the Open-MBEE sysml-toolkit, compiled to WebAssembly; loaded from ${this.engine.source}.`,
+                "It checks the syntax, the name resolution and the semantic rules of SysML v2 against the standard library. The engine runs in your browser; your model is not uploaded.",
+                "sysmlv2: Apache License 2.0 (Open-MBEE). SysML v2 standard library: Eclipse Public License 2.0.",
             ]);
             return;
         }
         const hints = [];
-        if (location.protocol === "file:" && !this.config.standalone) hints.push("The editor was opened as a file. Serve the repository with a web server, e.g. “npx http-server . -p 8080”, and open http://localhost:8080/editor/.");
+        if (location.protocol === "file:" && !this.config.standalone) hints.push("The editor was opened as a file. Serve the repository with a web server, e.g. “npx http-server . -p 8080”, or build the standalone file with “node tools/build-standalone.mjs”.");
         if (!this.config.standalone && /could not be loaded from any source|Failed to fetch|NetworkError|HTTP/.test(this.engineError)) {
-            hints.push("The engine (about 8 MB compressed) is loaded from jsDelivr or unpkg. If your network blocks them, run “node editor/tools/fetch-engine.mjs” in the repository: it downloads a local copy that the editor uses first.");
+            hints.push("The engine is loaded from the local copy in vendor/. Run “node tools/fetch-engine.mjs” in the repository to download it.");
         }
-        if (/worker/i.test(this.engineError)) hints.push("Use a current Chrome, Edge, Firefox or Safari; the engine runs in a module Web Worker.");
-        infoDialog("OpenSysML could not be started", [this.engineError, ...hints], {
+        if (/worker/i.test(this.engineError)) hints.push("Use a current Chrome, Edge, Firefox or Safari; the engine runs in a Web Worker.");
+        infoDialog("The SysML engine could not be started", [this.engineError, ...hints], {
             actionLabel: "Retry",
             action: () => {
                 this.engine.stop();
-                this.engine = new OpenSysmlEngine(this.config.engine);
+                this.engine = new SysmlEngine(this.config.engine);
                 this.provider = new TextModelProvider(this.engine, { libraryNames: [this.config.library.name] });
                 this.startEngine();
             },
@@ -181,7 +182,7 @@ export class App {
     async freshAnalysis() {
         if (this.analysis && this.analysis.revision === this.workspace.revision) return this.analysis.result;
         const result = await this.check();
-        if (!result) throw new ModelEditError("The model could not be checked. Wait until OpenSysML has started.");
+        if (!result) throw new ModelEditError("The model could not be checked. Wait until the SysML engine has started.");
         return result;
     }
 

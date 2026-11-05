@@ -2,7 +2,7 @@
 //
 // A model provider turns a model source into what the views show:
 //   load() -> { model: PlemlModel, diagnostics: Diagnostic[], locate(id): SourceLocation | null }
-// This provider parses the open .sysml documents (and the PLEML library) with the OpenSysML engine.
+// This provider parses the open .sysml documents (and the PLEML library) with the SysML engine.
 // A provider for the SysML v2 API answers the same shape from the elements of a project commit.
 
 import { buildPlemlModel } from "../pleml/PlemlModelBuilder.js";
@@ -46,7 +46,6 @@ export function buildFromAnalysis(analysis, documents) {
     return {
         model,
         diagnostics: analysis.diagnostics,
-        modelHash: analysis.modelHash,
         /** Source location of an element: { document, start, end, nameStart, nameEnd, bodyOpen, bodyClose } */
         locate: id => {
             const found = locateNode(id);
@@ -60,18 +59,17 @@ export function buildFromAnalysis(analysis, documents) {
 export class TextModelProvider {
     /**
      * @param {object} engine parser service with analyze(documents, options)
-     * @param {{libraryNames: string[], strict?: boolean}} options
+     * @param {{libraryNames: string[]}} options
      */
-    constructor(engine, { libraryNames = [], strict = false } = {}) {
+    constructor(engine, { libraryNames = [] } = {}) {
         this.engine = engine;
         this.libraryNames = libraryNames;
-        this.strict = strict;
     }
 
     /** @param {{name: string, content: string}[]} documents all documents, libraries included */
     async load(documents) {
         const plain = documents.map(d => ({ name: d.name, content: d.content }));
-        const analysis = await this.engine.analyze(plain, { libraryNames: this.libraryNames, strict: this.strict });
+        const analysis = await this.engine.analyze(plain, { libraryNames: this.libraryNames });
         return buildFromAnalysis(analysis, plain);
     }
 }

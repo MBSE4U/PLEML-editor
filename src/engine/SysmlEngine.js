@@ -1,11 +1,11 @@
-// Page-side client of the OpenSysML worker.
+// Page-side client of the SysML engine worker (engine.worker.js).
 //
 // It implements the parser service the editor depends on:
-//   start(onProgress) -> { version }
-//   analyze(documents, { libraryNames, strict }) -> { modelHash, diagnostics, documentRoots, symbols, truncated }
-// Another engine (e.g. the sysml-grpc service via @openmbee/opensysml) can replace it with the same methods.
+//   start(onProgress) -> { version, source }
+//   analyze(documents, { libraryNames }) -> { diagnostics, documentRoots, symbols, truncated }
+// Another engine (e.g. a SysML service on a server) can replace it with the same methods.
 
-export class OpenSysmlEngine {
+export class SysmlEngine {
     constructor(engineConfig) {
         this.config = engineConfig;
         this.worker = null;
@@ -19,7 +19,7 @@ export class OpenSysmlEngine {
         if (this.started) return this.started;
         this.progressListener = onProgress || null;
         // The standalone build (tools/build-standalone.mjs) provides the bundled worker as a classic script.
-        const workerUrl = this.config.worker ? new URL(this.config.worker.url) : new URL("./opensysml.worker.js", import.meta.url);
+        const workerUrl = this.config.worker ? new URL(this.config.worker.url) : new URL("./engine.worker.js", import.meta.url);
         try {
             this.worker = new Worker(workerUrl, { type: this.config.worker ? this.config.worker.type : "module" });
         } catch (e) {
@@ -30,19 +30,16 @@ export class OpenSysmlEngine {
         // A module worker that fails to load reports an error event without a message.
         this.worker.onerror = event => this.failAll(event.message
             || `The engine worker ${workerUrl.pathname} could not be loaded. Serve the editor with a web server (not as a file) and check that it delivers .js files as JavaScript.`);
-        // Relative source URLs refer to the page, not to the worker script. A source can also name its
-        // files directly (the standalone build uses data: URLs) and deliver the module gzip-compressed.
+        // Relative source URLs refer to the page, not to the worker script. A source can also name each
+        // file directly (the standalone build uses data: URLs) and deliver it gzip-compressed.
         const sources = this.config.sources.map(s => ({
             label: s.label,
-            wasmUrl: s.wasmUrl || new URL(s.base + "sysml-wasm.wasm", document.baseURI).href,
-            wasmExecUrl: s.wasmExecUrl || new URL(s.base + "wasm_exec.js", document.baseURI).href,
-            wasmGzip: !!s.wasmGzip,
+            files: Object.fromEntries(Object.entries(this.config.files).map(([kind, file]) => {
+                const given = (s.files && s.files[kind]) || {};
+                return [kind, { url: given.url || new URL(s.base + file.path, document.baseURI).href, gzip: !!given.gzip }];
+            })),
         }));
-        this.started = this.request("init", {
-            sources,
-            wasmSha256: this.config.wasmSha256,
-            wasmExecSha256: this.config.wasmExecSha256,
-        }).then(info => {
+        this.started = this.request("init", { sources, files: this.config.files }).then(info => {
             this.version = info.version;
             this.source = info.source;
             return info;
@@ -55,9 +52,6 @@ export class OpenSysmlEngine {
         return this.request("analyze", { documents, ...options });
     }
 
-    evaluate(modelHash, expression, contextSymbolId = "") {
-        return this.request("evaluate", { modelHash, expression, contextSymbolId });
-    }
 
     request(op, args) {
         const id = this.nextId++;

@@ -132,7 +132,7 @@ export class FormView extends EventTarget {
         }).join("");
         const legend = configurations.length
             ? `<p class="fv-note">☑ set by the configuration · <span class="fv-implied-sample">●</span> implied by a selected nested feature or alternative.
-               The constraint check (✓/✗) is done by the PLEML editor; OpenSysML checks the SysML.</p>` : "";
+               The constraint check (✓/✗) is done by the PLEML editor; the SysML engine checks the SysML.</p>` : "";
         return this.header(fm, "Feature model", false) + trees + legend;
     }
 

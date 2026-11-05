@@ -1,38 +1,53 @@
 // Smoke test of the editor's engine and model layers in Node, without a browser.
 //
 // Usage (from the repository root):
-//   node editor/test/smoke.mjs <path/to/wasm_exec.js> <path/to/sysml-wasm.wasm>
-// Both files come from the npm package @openmbee/opensysml-wasm (same version as editor/src/config.js).
+//   node tools/fetch-engine.mjs          (once: the engine package in vendor/)
+//   node test/smoke.mjs [--pleml <PLEML repository>]
+// The PLEML library, examples and tests are read from the PLEML repository (default: the parent
+// directory, or ../PLEML).
 
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { readFileSync, existsSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { analyze } from "../src/engine/engine-core.js";
+import { config } from "../src/config.js";
+import { analyze as analyzeWith, createEngine } from "../src/engine/engine-core.js";
 import { buildFromAnalysis } from "../src/workspace/TextModelProvider.js";
 import { buildOutline, locate } from "../src/text/sysml-text.js";
 import { TextModelEditor, applyEditsToText } from "../src/workspace/TextModelEditor.js";
 import { checkConfiguration } from "../src/pleml/ConfigurationChecker.js";
 import { SNIPPETS, emptyPackage, featureModelDocument } from "../src/pleml/templates.js";
 
-const [wasmExecPath, wasmPath] = process.argv.slice(2);
-if (!wasmExecPath || !wasmPath) {
-    console.error("usage: node editor/test/smoke.mjs <wasm_exec.js> <sysml-wasm.wasm>");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const plemlArg = args[0] === "--pleml" ? args[1] : null;
+const repo = [plemlArg, resolve(root, ".."), resolve(root, "../PLEML")]
+    .filter(Boolean).map(d => resolve(d)).find(d => existsSync(resolve(d, "PLEML.sysml")));
+if (!repo) {
+    console.error("PLEML.sysml not found. Usage: node test/smoke.mjs [--pleml <PLEML repository>]");
     process.exit(2);
 }
-
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = path => readFileSync(resolve(repo, path), "utf8");
 
-createRequire(import.meta.url)(resolve(wasmExecPath));
-const go = new globalThis.Go();
-const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), go.importObject);
-go.run(instance);
-while (!globalThis.sysmlWasm) await new Promise(r => setTimeout(r, 20));
-const api = globalThis.sysmlWasm;
-console.log("engine", api.version);
+const enginePackage = resolve(root, config.engine.sources[0].base);
+const engineFile = kind => {
+    const path = resolve(enginePackage, config.engine.files[kind].path);
+    if (!existsSync(path)) {
+        console.error(`${path} is missing. Run "node tools/fetch-engine.mjs" first.`);
+        process.exit(2);
+    }
+    const bytes = readFileSync(path);
+    return config.engine.files[kind].gzip ? gunzipSync(bytes) : bytes;
+};
+const engine = await createEngine(engineFile("glue").toString("utf8"), engineFile("wasm"), {
+    libraryBundle: engineFile("libraryBundle").toString("utf8"),
+    libraryPrepared: new Uint8Array(engineFile("libraryPrepared")),
+});
+const analyze = (_, documents, options) => analyzeWith(engine, documents, options);
+const api = null;
+console.log("engine", engine.version, "· PLEML from", repo);
 
 let failures = 0;
 const check = (label, fn) => {
@@ -174,9 +189,37 @@ check("text editor renames, changes multiplicity, selects and deletes", () => {
 // --- Diagnostics carry the document name ---
 const broken = load([{ name: "broken.sysml", content: "package B {\n  part x : Undefined;\n}\n" }]);
 check("diagnostic with file and line", () => {
-    const d = broken.diagnostics.find(x => x.severity === "error");
+    const d = broken.diagnostics.find(x => x.message.includes("Undefined"));
+    assert.ok(d, JSON.stringify(broken.diagnostics));
     assert.equal(d.file, "broken.sysml");
     assert.equal(d.startLine, 2);
+});
+
+check("a parse error is reported, and the rest of the document still builds the model", () => {
+    const content = examples[0].content.replace(/(#feature occurrence funMission\[0\.\.1\] :> missionKind default null);/, "$1");
+    const result = load([{ ...examples[0], content }, ...examples.slice(1)]);
+    const parse = result.diagnostics.filter(d => d.code === "parse");
+    assert.equal(parse.length, 1, JSON.stringify(result.diagnostics));
+    assert.equal(parse[0].severity, "error");
+    const line = content.split("\n").findIndex(l => l.includes("funMission[0..1]")) + 1;
+    assert.ok(parse[0].startLine === line || parse[0].startLine === line + 1, `parse error at line ${parse[0].startLine}, expected about ${line}`);
+    const model = result.model.featureModels.find(m => m.name === "DroneProductLineFeatureModel");
+    assert.ok(model && model.trees[0].children.some(f => f.name === "missionTime"), "model not built");
+    // Findings after the repaired member keep the lines of the original text.
+    const later = result.diagnostics.find(d => d.message.includes("standardMission") && d.file === examples[0].name);
+    if (later) assert.equal(later.startLine, content.split("\n").findIndex(l => l.includes("new standardMission()")) + 1);
+});
+
+check("columns count characters, not UTF-8 bytes", () => {
+    const result = load([{ name: "u.sysml", content: "package U {\n    part def A; /* äöü */ part x : Missing;\n}\n" }]);
+    const d = result.diagnostics.find(x => x.message.includes("Missing"));
+    assert.ok(d, JSON.stringify(result.diagnostics));
+    assert.equal(d.startCol, "    part def A; /* äöü */ part x : ".length + 1);
+});
+
+check("semantic checks against the standard library", () => {
+    const result = load([{ name: "s.sysml", content: "package S {\n    part def A;\n    part y : A [2..1];\n}\n" }]);
+    assert.ok(result.diagnostics.some(d => d.severity === "error" && d.startLine === 3 && /multiplicity/.test(d.message)), JSON.stringify(result.diagnostics));
 });
 
 // --- Text model editor: edits are valid SysML ---

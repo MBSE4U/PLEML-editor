@@ -1,15 +1,16 @@
-// Builds the PLEML domain model from the symbols of the OpenSysML engine.
+// Builds the PLEML domain model from the symbols of the SysML engine (see engine-core.js).
 //
 // PLEML elements are recognized by what the engine reports about them:
-// - a feature (also a tree or a configuration) inherits the attribute bindingTime : PLEML::LifeCycleKind
+// - a feature (also a tree or a configuration) conforms to PLEML::Feature, e.g. through the keyword #feature,
+//   whose base type is PLEML::features (symbol.isFeature)
 // - a feature tree subsets featureTrees (or specializes PLEML::FeatureTree)
 // - a feature configuration subsets featureConfigurations (or specializes PLEML::FeatureConfiguration)
 // - a feature model is the owner of feature trees and configurations (or specializes PLEML::FeatureModel)
 // - a feature constraint redefines requiresFeatures, xorFeatures or impliesFeatures
 // - a feature that subsets a sibling feature is an alternative of it
 //
-// The keywords (#feature, ...) themselves are not reported by the engine, so the builder relies on
-// these semantic facts. The source-specific parts are passed in as hooks:
+// The builder relies on these semantic facts rather than on the keywords. The source-specific parts are
+// passed in as hooks:
 //   documentOf(id)                      -> name of the declaring document
 //   readOperands(constraintId, ownerName) -> { a: string[], b: string[] } | null
 
@@ -36,7 +37,7 @@ function targets(symbol, kinds) {
 }
 
 export function isFeatureLike(symbol) {
-    return (symbol.attributes || []).some(a => a.name === "bindingTime" && /(^|::)LifeCycleKind$/.test(a.type || ""));
+    return symbol.isFeature === true;
 }
 
 export function isFeatureTree(symbol) {
@@ -52,7 +53,7 @@ export function isFeatureModel(symbol) {
 }
 
 export function constraintKind(symbol) {
-    if (symbol.kind !== "constraintUsage") return null;
+    if (symbol.kind !== "constraintUsage" && symbol.kind !== "assertConstraintUsage") return null;
     for (const t of targets(symbol, ["redefines", "subsets"])) {
         const kind = USAGE_TO_KIND[lastSegment(t)];
         if (kind) return kind;

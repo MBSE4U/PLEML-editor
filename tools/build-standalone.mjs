@@ -8,20 +8,20 @@
 //   - the editor code, bundled into one inline module script, and the stylesheets
 //   - the engine worker, bundled into a classic script and started from a blob: URL
 //     (browsers do not start module workers from file:// URLs)
-//   - the OpenSysML engine (gzip + base64, about 11 MB) and the Go runtime, verified against the
-//     hashes in src/config.js; the worker decompresses the engine and verifies it again
+//   - the SysML engine (sysmlv2 of the Open-MBEE sysml-toolkit) with the prepared SysML v2 standard library,
+//     about 12 MB compressed, verified against the hashes in src/config.js; the worker verifies it again
 //   - the PLEML library and the examples
-//   - the licenses of the editor, OpenSysML and the Go runtime
+//   - the licenses of the editor, the engine and the standard library
 //
-// The engine files are taken from the local copy (tools/fetch-engine.mjs) or downloaded from the CDNs.
+// The engine files are taken from the local copy (tools/fetch-engine.mjs) or downloaded from the GitHub release.
 // The library and examples are read from the PLEML repository (--pleml, default: the parent directory
 // or ../PLEML) or downloaded from GitHub via jsDelivr.
 
 import { readFile, writeFile, mkdir, access } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { gzipSync, constants as zlib } from "node:zlib";
 import { dirname, resolve, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadEnginePackage, LICENSE_FILES, mb } from "./engine-package.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { config } = await import(pathToFileURL(resolve(root, "src/config.js")).href);
@@ -44,30 +44,6 @@ function parseArgs(argv) {
 }
 
 const exists = path => access(path).then(() => true, () => false);
-const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
-const mb = n => `${(n / 1048576).toFixed(1)} MB`;
-
-// ---------- engine ----------
-
-async function engineFile(file, expected) {
-    const { sources } = config.engine;
-    const failures = [];
-    for (const source of sources) {
-        const remote = /^https?:/.test(source.base);
-        try {
-            const bytes = remote
-                ? await fetchBytes(source.base + file)
-                : await readFile(resolve(root, source.base, file));
-            const actual = sha256(bytes);
-            if (actual !== expected) throw new Error(`SHA-256 mismatch (${actual})`);
-            console.log(`${file}: ${mb(bytes.length)} from ${source.label}, SHA-256 verified`);
-            return bytes;
-        } catch (e) {
-            failures.push(`${source.label}: ${e.code === "ENOENT" ? "not present" : e.message}`);
-        }
-    }
-    throw new Error(`${file} could not be loaded:\n  ${failures.join("\n  ")}`);
-}
 
 async function fetchBytes(url) {
     const response = await fetch(url);
@@ -165,6 +141,10 @@ import { App } from "./app/App.js";
 const text = id => document.getElementById(id).textContent;
 const embedded = JSON.parse(text("pleml-embedded"));
 const workerUrl = URL.createObjectURL(new Blob([text("engine-worker")], { type: "text/javascript" }));
+const embeddedFile = kind => {
+    const element = document.getElementById("engine-file-" + kind);
+    return { url: "data:application/octet-stream;base64," + element.textContent.trim(), gzip: element.dataset.gzip === "true" };
+};
 
 config.standalone = true;
 config.engine = {
@@ -172,9 +152,7 @@ config.engine = {
     worker: { url: workerUrl, type: "classic" },
     sources: [{
         label: "the embedded copy",
-        wasmUrl: "data:application/gzip;base64," + text("engine-wasm").trim(),
-        wasmExecUrl: "data:text/javascript;base64," + text("engine-runtime").trim(),
-        wasmGzip: true,
+        files: Object.fromEntries(Object.keys(config.engine.files).map(kind => [kind, embeddedFile(kind)])),
     }],
 };
 config.library = { ...config.library, content: embedded.library };
@@ -187,11 +165,16 @@ window.plemlEditor = app;
 `;
 
 async function build() {
-    const { version, wasmSha256, wasmExecSha256 } = config.engine;
-    const runtime = await engineFile("wasm_exec.js", wasmExecSha256);
-    const wasm = await engineFile("sysml-wasm.wasm", wasmSha256);
-    const wasmGz = gzipSync(wasm, { level: zlib.Z_BEST_COMPRESSION });
-    console.log(`sysml-wasm.wasm: ${mb(wasmGz.length)} compressed`);
+    const { name, version, files } = config.engine;
+    const enginePackage = await loadEnginePackage(config.engine, root);
+    // Files that the package does not compress are compressed for the embedding.
+    const engineScripts = Object.entries(files).map(([kind, file]) => {
+        const bytes = enginePackage.get(file.path);
+        const gzip = !file.gzip;
+        const data = gzip ? gzipSync(bytes, { level: zlib.Z_BEST_COMPRESSION }) : bytes;
+        console.log(`  ${file.path}: ${mb(data.length)}${gzip ? " compressed" : ""}`);
+        return `<script type="text/plain" id="engine-file-${kind}" data-gzip="${gzip}">${data.toString("base64")}</script>`;
+    });
 
     const pleml = await plemlRoot();
     console.log(`PLEML library and examples from ${pleml || PLEML_REMOTE}`);
@@ -207,17 +190,16 @@ async function build() {
     };
 
     const appCode = await bundle(resolve(root, "src/standalone-main.js"), STANDALONE_ENTRY);
-    const workerCode = await bundle(resolve(root, "src/engine/opensysml.worker.js"));
+    const workerCode = await bundle(resolve(root, "src/engine/engine.worker.js"));
     const css = (await Promise.all(["css/editor.css", "css/views.css"].map(f => readFile(resolve(root, f), "utf8")))).join("\n");
     if (/<\/style/i.test(css)) throw new Error("the stylesheets contain \"</style\"");
 
+    const engineTitle = `SysML engine ${name} ${version} (@sysml/wasm, https://github.com/Open-MBEE/sysml-toolkit), embedded below as "engine-file-*"`;
     const licenses = [
-        ["PLEML editor", "LICENSE"],
-        [`OpenSysML WebAssembly engine ${version} (Open-MBEE), embedded below as "engine-wasm"`, "LICENSES/OpenSysML-Apache-2.0.txt"],
-        [`Go WebAssembly runtime (The Go Authors), embedded below as "engine-runtime"`, "LICENSES/Go-BSD-3-Clause.txt"],
+        ["PLEML editor", await readFile(resolve(root, "LICENSE"), "utf8")],
+        ...LICENSE_FILES.map(path => [`${engineTitle}: ${path}`, enginePackage.get(path).toString("utf8")]),
     ];
-    const licenseText = (await Promise.all(licenses.map(async ([title, file]) =>
-        `==== ${title} ====\n\n${(await readFile(resolve(root, file), "utf8")).trim()}\n`))).join("\n")
+    const licenseText = licenses.map(([title, text]) => `==== ${title} ====\n\n${text.trim()}\n`).join("\n")
         .replace(/--/g, "- -"); // "--" is not allowed inside an HTML comment
 
     let html = await readFile(resolve(root, "index.html"), "utf8");
@@ -231,8 +213,7 @@ async function build() {
     replace(/<\/body>/, [
         `<script type="application/json" id="pleml-embedded">${scriptJson(embedded)}</script>`,
         `<script type="text/plain" id="engine-worker">${inlineScript(workerCode, "the worker bundle")}</script>`,
-        `<script type="text/plain" id="engine-runtime">${runtime.toString("base64")}</script>`,
-        `<script type="text/plain" id="engine-wasm">${wasmGz.toString("base64")}</script>`,
+        ...engineScripts,
         `<script type="module">\n${inlineScript(appCode, "the editor bundle")}</script>`,
         `</body>`,
     ].join("\n"));

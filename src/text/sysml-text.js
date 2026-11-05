@@ -1,6 +1,6 @@
 // Lightweight, comment-aware outline of SysML v2 textual notation.
 //
-// The OpenSysML engine answers symbols without source positions (only diagnostics have spans).
+// The editor maps the qualified names of the engine's symbols to the text itself, with this outline.
 // The editor needs positions to jump to a declaration, to read constraint operands and to insert
 // new elements, so this module finds the declarations in the text. It is not a parser: it tracks
 // braces, statements and declared names, which is enough to map a qualified name to its text.

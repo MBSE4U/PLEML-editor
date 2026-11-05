@@ -1,12 +1,13 @@
-// Web Worker that runs the OpenSysML WebAssembly engine off the UI thread.
+// Web Worker that runs the SysML engine (sysmlv2 WebAssembly, see engine-core.js) off the UI thread.
 //
 // Protocol: the page posts { id, op, args }; the worker answers { id, result } or { id, error },
-// and posts { type: "progress", stage, loaded, total } while it loads the engine.
+// and posts { type: "progress", stage, label, loaded, total } while it loads the engine.
 
 import * as core from "./engine-core.js";
 import { sha256Hex } from "./sha256.js";
 
-let api = null;
+let engine = null;
+let loaded = null; // the verified engine files, kept to restart a trapped engine
 
 async function verify(buffer, expected, label) {
     if (!expected) return;
@@ -19,6 +20,10 @@ async function verify(buffer, expected, label) {
 /** URLs for error messages; embedded data: URLs are megabytes long. */
 function shortUrl(url) {
     return url.startsWith("data:") ? "the embedded copy" : url;
+}
+
+function gunzip(buffer) {
+    return new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 }
 
 async function download(url, label, { gzip = false } = {}) {
@@ -43,17 +48,27 @@ async function download(url, label, { gzip = false } = {}) {
     return bytes.buffer;
 }
 
-/** Downloads and verifies the Go runtime and the module from the first source that delivers both. */
-async function loadFiles(sources, wasmSha256, wasmExecSha256) {
+/**
+ * Downloads and verifies the engine files from the first source that delivers all of them.
+ * @param {{label: string, files: Object<string, {url: string, gzip: boolean}>}[]} sources
+ *        gzip: compressed for the transport (the standalone build), decompressed before the check
+ * @param {Object<string, {path: string, sha256: string, gzip?: boolean}>} files
+ *        gzip: the package file is compressed, decompressed after the check
+ */
+async function loadFiles(sources, files) {
     const failures = [];
     for (const source of sources) {
         try {
             postMessage({ type: "progress", stage: "source", label: source.label });
-            const runtime = await download(source.wasmExecUrl, "Go runtime");
-            await verify(runtime, wasmExecSha256, "Go runtime");
-            const module = await download(source.wasmUrl, "OpenSysML engine", { gzip: source.wasmGzip });
-            await verify(module, wasmSha256, "OpenSysML engine");
-            return { runtime, module, source: source.label };
+            const result = { source: source.label };
+            for (const [kind, file] of Object.entries(files)) {
+                const { url, gzip } = source.files[kind];
+                let bytes = await download(url, file.path, { gzip });
+                await verify(bytes, file.sha256, file.path);
+                if (file.gzip) bytes = await gunzip(bytes);
+                result[kind] = bytes;
+            }
+            return result;
         } catch (e) {
             failures.push(`${source.label}: ${e && e.message ? e.message : e}`);
         }
@@ -61,40 +76,43 @@ async function loadFiles(sources, wasmSha256, wasmExecSha256) {
     throw new Error("The engine files could not be loaded from any source.\n" + failures.join("\n"));
 }
 
-async function init({ sources, wasmSha256, wasmExecSha256 }) {
-    if (api) return { version: api.version };
-
-    const { runtime, module, source } = await loadFiles(sources, wasmSha256, wasmExecSha256);
-    // The Go runtime defines globalThis.Go. It must match the toolchain of the module.
-    new Function(new TextDecoder().decode(runtime))();
-    postMessage({ type: "progress", stage: "start", label: source });
-
-    const go = new globalThis.Go();
-    const { instance } = await WebAssembly.instantiate(module, go.importObject);
-    go.run(instance); // runs for the lifetime of the worker
-    const started = Date.now();
-    while (!globalThis.sysmlWasm) {
-        if (Date.now() - started > 20000) throw new Error("the engine did not start");
-        await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    api = globalThis.sysmlWasm;
-    return { version: api.version, source };
+async function start() {
+    postMessage({ type: "progress", stage: "start", label: loaded.source });
+    if (!loaded.module) loaded.module = await WebAssembly.compile(loaded.wasm);
+    engine = await core.createEngine(new TextDecoder().decode(loaded.glue), loaded.module, {
+        libraryBundle: new TextDecoder().decode(loaded.libraryBundle),
+        libraryPrepared: new Uint8Array(loaded.libraryPrepared),
+    });
 }
 
-const operations = {
-    init,
-    parseSources: ({ documents, strict }) => core.parseSources(api, documents, { strict }),
-    analyze: ({ documents, strict, libraryNames }) => core.analyze(api, documents, { strict, libraryNames }),
-    getSymbol: ({ modelHash, symbolId }) => core.getSymbol(api, modelHash, symbolId),
-    evaluate: ({ modelHash, expression, contextSymbolId }) => core.evaluate(api, modelHash, expression, contextSymbolId),
-};
+async function init({ sources, files }) {
+    if (!engine) {
+        if (!loaded) loaded = await loadFiles(sources, files);
+        await start();
+    }
+    return { version: engine.version, source: loaded.source };
+}
+
+async function analyze({ documents, libraryNames }) {
+    try {
+        return core.analyze(engine, documents, { libraryNames });
+    } catch (e) {
+        if (!core.isTrap(e)) throw e;
+        // A defect in the engine leaves its instance unusable: start a new one for the next check.
+        engine = null;
+        await start();
+        throw new Error(`The SysML engine failed on this model (${e.message}) and was restarted. Details are in the browser console.`);
+    }
+}
+
+const operations = { init, analyze };
 
 self.onmessage = async ({ data }) => {
     const { id, op, args } = data;
     try {
         const operation = operations[op];
         if (!operation) throw new Error(`unknown operation ${op}`);
-        if (op !== "init" && !api) throw new Error("the engine is not started");
+        if (op !== "init" && !engine) throw new Error("the engine is not started");
         postMessage({ id, result: await operation(args || {}) });
     } catch (e) {
         postMessage({ id, error: { message: e && e.message ? e.message : String(e), code: e && e.code } });

@@ -1,6 +1,6 @@
 # PLEML Editor
 
-A web-based editor for PLEML feature models in SysML v2 textual notation. It runs entirely in the browser: the [OpenSysML](https://github.com/Open-MBEE/OpenSysML) WebAssembly engine parses and checks the model locally, and nothing is uploaded to a server.
+A web-based editor for PLEML feature models in SysML v2 textual notation. It runs entirely in the browser: the [sysmlv2](https://github.com/Open-MBEE/sysml-toolkit) WebAssembly engine of Open-MBEE parses and checks the model locally, and nothing is uploaded to a server.
 
 Version 1 creates, reads and writes `.sysml` files. The architecture is prepared for a later version that works on a model in a SysML v2 API (Systems Modeling API) repository.
 
@@ -41,54 +41,61 @@ Commands from the diagram and the form are single undoable steps (**Undo / Redo*
 - **Create** a new feature model from a template, or an empty SysML v2 file (File ▸ New).
 - **Read** `.sysml` files from your computer (File ▸ Open, several at once), or open the examples of this repository.
 - **Write** back to the opened file (Chrome and Edge, via the File System Access API), or save as a download in other browsers.
-- **SysML check (OpenSysML):** all open documents are parsed together with the PLEML library. The check covers syntax, name resolution and the SysML validation rules that OpenSysML implements. Findings appear in the Problems panel and are marked in the text.
-- **Configuration check (PLEML editor):** OpenSysML does not evaluate the PLEML feature constraints, so the editor evaluates them itself on the PLEML model. It checks the REQUIRES, XOR and IMPLIES constraints of each configuration, taking implied features into account. The result appears in the diagram and the form; it is not a SysML-level verification.
+- **SysML check (sysmlv2 engine):** all open documents are parsed and checked together with the PLEML library and the SysML v2 standard library. The check covers:
+  - syntax
+  - name resolution
+  - semantic rules, e.g. multiplicity bounds, or feature values that cannot conform to the declared type
+
+  Findings appear in the Problems panel and are marked in the text. A document with a syntax error is repaired for the model, leaving out the broken member, so the diagram and the form keep working while you type.
+- **Configuration check (PLEML editor):** the SysML engine does not evaluate the PLEML feature constraints, so the editor evaluates them itself on the PLEML model. It checks the REQUIRES, XOR and IMPLIES constraints of each configuration, taking implied features into account. The result appears in the diagram and the form; it is not a SysML-level verification.
 - **Drafts:** open documents are kept in the browser's local storage, so they survive a reload. Files remain the source of truth.
 
 ## Run
 
-The editor is a static web app without a build step. Serve the **repository root** with any static web server and open `/editor/`:
+The editor is a static web app without a build step. It needs a local copy of the SysML engine, which you download once (it is not committed):
 
 ```bash
-npx http-server . -p 8080      # then open http://localhost:8080/editor/
+node tools/fetch-engine.mjs        # downloads the engine into vendor/
+npx http-server . -p 8080          # then open http://localhost:8080/
 ```
 
-Serving the repository root lets the editor load `../PLEML.sysml` and the examples. Without them, it falls back to the PLEML library on GitHub (via jsDelivr); the Examples menu then is not available. Opening `index.html` as a file does not work, because browsers do not run module workers from `file://` URLs. Build the standalone file for that instead (see below).
+The editor loads the PLEML library from `../PLEML.sysml` and the examples from `../Examples/` and `../Test/`. These paths work when the editor directory sits inside the PLEML repository and you serve the PLEML repository root. Otherwise, the editor loads the PLEML library from GitHub (via jsDelivr), and the Examples menu is not available.
+
+Opening `index.html` as a file does not work, because browsers do not run module workers from `file://` URLs. Build the standalone file for that instead (see below).
 
 ### Standalone file (no web server)
 
 To use the editor without a web server, for example offline or to pass it on as a single file, build it as one HTML file:
 
 ```bash
-node tools/build-standalone.mjs     # writes dist/pleml-editor.html (about 11 MB)
+node tools/build-standalone.mjs     # writes dist/pleml-editor.html (about 16 MB)
 ```
 
 Open the file in Chrome or Edge by double-clicking it. It needs no network access, because it contains:
 - the editor code and styles
-- the OpenSysML engine (gzip-compressed) and the Go runtime, checked against the hashes in `src/config.js` at build time and again in the browser
+- the SysML engine with the prepared SysML v2 standard library, checked against the hashes in `src/config.js` at build time and again in the browser
 - the PLEML library and the examples
 - the license texts
 
-The build takes the engine from the local copy in `vendor/` if present, and downloads it from the CDNs otherwise. It reads the library and the examples from the PLEML repository: the parent directory or `../PLEML`, or a directory given with `--pleml <dir>`. If it finds none, it downloads them from GitHub. Use `--out <file>` to change the output file.
+The build takes the engine from the local copy in `vendor/` if present, and downloads it from the GitHub release otherwise. It reads the library and the examples from the PLEML repository: the parent directory or `../PLEML`, or a directory given with `--pleml <dir>`. If it finds none, it downloads them from GitHub. Use `--out <file>` to change the output file.
 
 Saving back to the opened file works in Chrome and Edge, as in the served editor. Drafts are kept in the browser's local storage. Chrome and Edge share that storage among all files opened from disk.
 
-### The OpenSysML engine
+### The SysML engine
 
-The editor loads the engine (about 8 MB compressed) from the first source that works:
-1. a local copy in `editor/vendor/`
-2. jsDelivr
-3. unpkg
+The editor checks the model with **sysmlv2**, the SysML v2 toolkit of Open-MBEE ([sysml-toolkit](https://github.com/Open-MBEE/sysml-toolkit), crate `sysmlv2-wasm`), compiled to WebAssembly. It runs in a Web Worker, so typing stays responsive. Your model is not uploaded.
 
-The browser caches it for later visits. Before running the engine and the Go runtime, the editor checks their SHA-256 against the hashes published with the npm package. This also works on plain-HTTP addresses such as `http://192.168.x.x:8080`, where browsers offer no Web Crypto.
+The engine comes from the release asset `sysml-wasm-<version>.tgz` of the package `@sysml/wasm`. The package is published on GitHub only, and browsers cannot download GitHub release assets (no CORS headers). So the served editor loads the local copy in `vendor/`, and the standalone file embeds it.
 
-For offline use, or if your network blocks the CDNs, download the local copy once (it is not committed):
+- **Integrity:** `tools/fetch-engine.mjs` checks the release against its published SHA-256. Before running the engine, the editor checks each file against its SHA-256 in `src/config.js`. This also works on plain-HTTP addresses such as `http://192.168.x.x:8080`, where browsers offer no Web Crypto.
+- **Size:** the editor loads about 12 MB, compressed:
+  - the WebAssembly module (3 MB)
+  - the standard library, resolved in advance, so it doesn't have to be resolved at every start (9 MB)
 
-```bash
-node editor/tools/fetch-engine.mjs
-```
+  The browser caches the files for later visits.
+- **Speed:** starting takes a few seconds, most of it in the first check. Later checks take about 0.1–0.2 s for the examples.
 
-If the toolbar shows **OpenSysML not available**, click it to see the reason, hints and a Retry button.
+If the toolbar shows **SysML engine not available**, click it to see the reason, hints and a Retry button. If the engine fails on a model (a defect in the engine), the editor restarts it and reports the failure in the status bar.
 
 ## Architecture
 
@@ -106,19 +113,19 @@ If the toolbar shows **OpenSysML not available**, click it to see the reason, hi
    │ SysmlApiModelProvider (prep.)│      │ SysmlApiModelEditor (prepared) │  commits
    └──────┬─────────────────────┘        └──────────────────────────────┘
           │ analyze(documents)
-   ┌──────┴────────────────────────────────────┐
-   │ OpenSysmlEngine ── Web Worker ── engine-core ── OpenSysML WebAssembly │
-   └───────────────────────────────────────────┘
+   ┌──────┴─────────────────────────────────────────────────────────┐
+   │ SysmlEngine ── Web Worker ── engine-core ── sysmlv2 WebAssembly │
+   └────────────────────────────────────────────────────────────────┘
 ```
 
 | Layer | Files | Responsibility |
 |---|---|---|
 | Domain | `src/pleml/model.js` | PLEML domain model: `FeatureModel`, `FeatureTree`, `Feature`, `FeatureConstraint`, `FeatureConfiguration`. The views know only this model, not where it comes from. |
-| Model building | `src/pleml/PlemlModelBuilder.js` | Recognizes PLEML elements in the engine's symbols, e.g. a feature by its inherited `bindingTime : LifeCycleKind`, and alternatives by subsetting a sibling feature. |
+| Model building | `src/pleml/PlemlModelBuilder.js` | Recognizes PLEML elements in the engine's symbols, e.g. a feature by its conformance to `PLEML::Feature`, and alternatives by subsetting a sibling feature. |
 | Configuration check | `src/pleml/ConfigurationChecker.js` | Evaluates the REQUIRES, XOR and IMPLIES constraints of each configuration on the domain model, including implied features (parents of nested features, general features of alternatives). |
 | Views | `src/ui/` | `DiagramView` (graphical editor), `FormView` (form editor), `CodeEditor` (text editor), `FeatureModelView` (outline), `ProblemsView`, `FormDialog`. The views emit `select` and `command` events; `App` executes the commands with the model editor and keeps the undo history. |
-| Engine | `src/engine/` | `engine-core.js` calls the OpenSysML module (`ParseSources`, `GetSymbol`, `Evaluate`) and is shared by the worker and the Node test. `OpenSysmlEngine` runs it in a Web Worker. |
-| Text | `src/text/sysml-text.js` | Comment-aware outline of the text. The engine reports no source positions for symbols, so the outline finds declarations, constraint operands and insertion points. |
+| Engine | `src/engine/` | `engine-core.js` calls the sysmlv2 module. It repairs documents with syntax errors (`lenientSources`), builds a session on the prepared standard library, reads the diagnostics (`check`) and collects the symbols of the user's documents. The worker and the Node test share it. `SysmlEngine` runs it in a Web Worker (`engine.worker.js`). |
+| Text | `src/text/sysml-text.js` | Comment-aware outline of the text. It maps the engine's qualified names to declarations, constraint operands and insertion points. |
 | Source | `src/workspace/` | `Workspace` holds the open documents. `TextModelProvider` turns documents into the domain model and diagnostics. `TextModelEditor` turns model commands into text edits. |
 | Storage | `src/repository/` | `ModelRepository` interface. `LocalFileRepository` reads and writes local files. |
 | SysML v2 API | `src/sysml-api/` | `SysmlApiClient` (REST client for projects, branches, commits, elements and commits with changes). Provider, editor and repository are stubs with the planned mapping. |
@@ -135,30 +142,33 @@ The views and commands depend on three interfaces, so an API-based model needs n
 
 The planned element mapping is documented in `src/sysml-api/SysmlApiModelProvider.js`.
 
-An alternative is to keep the text editor and convert between the API's JSON and SysML text with the OpenSysML service (`sysml-grpc`, `@openmbee/opensysml`). The WebAssembly engine does not offer conversion or source-preserving edits; the service does.
+An alternative is to keep the text editor and convert between the API's JSON and SysML text in the browser. The sysmlv2 engine reads and writes the interchange JSON (`Session.fromInterchangeJson`, `toFullJson`).
 
 ## Test
 
-The smoke test runs the engine, model and text layers in Node against the examples and tests of this repository. It needs the engine files from the npm package [`@openmbee/opensysml-wasm`](https://www.npmjs.com/package/@openmbee/opensysml-wasm), at the version in `src/config.js`:
+The smoke test runs the engine, model and text layers in Node against the PLEML library, examples and tests. It uses the local copy of the engine, and reads the PLEML repository from the parent directory or `../PLEML`, or from `--pleml <dir>`:
 
 ```bash
-npm pack @openmbee/opensysml-wasm@0.10.1 && tar xzf openmbee-opensysml-wasm-0.10.1.tgz
-node editor/test/smoke.mjs package/wasm_exec.js package/sysml-wasm.wasm
+node tools/fetch-engine.mjs     # once
+node test/smoke.mjs
 ```
 
 ## Configuration
 
 `src/config.js` holds:
 
-- the engine version, its URLs and hashes
+- the engine version, the release URL and the SHA-256 of the release and of each file the editor uses
 - the library URLs and the examples
 - the check delay and the drafts storage key
 - the (future) SysML v2 API base URL
 
-To update the engine, change the version and the two hashes. The new hashes are published in the npm package's README.
+To update the engine:
+1. Change the version and the release hash, which is listed in the release's `SHA256SUMS`.
+2. Change the file hashes, which you get with `sha256sum` on the files of the new package.
+3. Run `node tools/fetch-engine.mjs` and the smoke test.
 
 ## Licenses
 
 - The editor is part of PLEML (MIT License).
-- At runtime it loads the OpenSysML engine (Apache License 2.0, Open-MBEE) and the Go WebAssembly runtime (BSD license, The Go Authors) from the npm package `@openmbee/opensysml-wasm`. Neither is redistributed in this repository.
-- The standalone file (`dist/pleml-editor.html`) contains both. It carries their license texts from `LICENSES/` in a comment at the top of the file, so pass the file on unchanged.
+- At runtime it loads the sysmlv2 engine (`@sysml/wasm`, Apache License 2.0, Open-MBEE) with the SysML v2 standard library (Eclipse Public License 2.0). Neither is redistributed in this repository; `vendor/` is not committed.
+- The standalone file (`dist/pleml-editor.html`) contains both. It carries their license texts and notices (`LICENSE`, `LICENSE-EPL-2.0` and `THIRD-PARTY-NOTICES.md` of the package) in a comment at the top of the file, so pass the file on unchanged.

@@ -27,7 +27,7 @@ export class ProblemsView extends EventTarget {
             || a.file.localeCompare(b.file) || (a.startLine - b.startLine) || (a.startCol - b.startCol));
         const errors = diagnostics.filter(d => d.severity === "error").length;
         const warnings = diagnostics.filter(d => d.severity === "warning").length;
-        this.counter.textContent = errors || warnings ? `${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}` : "none found by OpenSysML";
+        this.counter.textContent = errors || warnings ? `${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}` : "none found by the SysML check";
         this.counter.className = errors ? "count-error" : warnings ? "count-warning" : "count-ok";
         if (!this.diagnostics.length) {
             this.root.innerHTML = "";

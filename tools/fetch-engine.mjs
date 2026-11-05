@@ -1,39 +1,28 @@
-// Downloads the OpenSysML engine into editor/vendor/, so the editor works without access to the CDNs
-// (offline, or in networks that block them). The editor tries this local copy first.
+// Downloads the SysML engine (@sysml/wasm of the Open-MBEE sysml-toolkit) into vendor/. The served editor loads
+// it from there: the package is published on GitHub only, which browsers cannot download from (no CORS).
 //
-// Usage (from the repository root):  node editor/tools/fetch-engine.mjs
-// The files are verified against the hashes in editor/src/config.js and are not committed (.gitignore).
+// Usage (from the repository root):  node tools/fetch-engine.mjs
+// The release and each file are verified against the hashes in src/config.js. vendor/ is not committed (.gitignore).
 
 import { mkdir, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { config } from "../src/config.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { downloadEnginePackage, mb } from "./engine-package.mjs";
 
-const editorDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { sources, wasmSha256, wasmExecSha256, version } = config.engine;
-const local = sources.find(s => !/^https?:/.test(s.base));
-const remotes = sources.filter(s => /^https?:/.test(s.base));
-const target = resolve(editorDir, local.base);
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const { config } = await import(pathToFileURL(resolve(root, "src/config.js")).href);
+const local = config.engine.sources.find(s => !/^https?:/.test(s.base));
+const target = resolve(root, local.base);
 
-async function fetchVerified(file, expected) {
-    for (const remote of remotes) {
-        try {
-            const response = await fetch(remote.base + file);
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const bytes = Buffer.from(await response.arrayBuffer());
-            const actual = createHash("sha256").update(bytes).digest("hex");
-            if (actual !== expected) throw new Error(`SHA-256 mismatch (${actual})`);
-            console.log(`${file}: ${(bytes.length / 1048576).toFixed(1)} MB from ${remote.label}, SHA-256 verified`);
-            return bytes;
-        } catch (e) {
-            console.warn(`${file} from ${remote.label} failed: ${e.message}`);
-        }
+try {
+    const files = await downloadEnginePackage(config.engine);
+    for (const [path, bytes] of files) {
+        await mkdir(dirname(resolve(target, path)), { recursive: true });
+        await writeFile(resolve(target, path), bytes);
+        console.log(`  ${path} (${mb(bytes.length)})`);
     }
-    throw new Error(`${file} could not be downloaded`);
+    console.log(`${config.engine.name} ${config.engine.version} is in ${target}`);
+} catch (e) {
+    console.error(`Download failed: ${e.message}`);
+    process.exit(1);
 }
-
-await mkdir(target, { recursive: true });
-await writeFile(resolve(target, "wasm_exec.js"), await fetchVerified("wasm_exec.js", wasmExecSha256));
-await writeFile(resolve(target, "sysml-wasm.wasm"), await fetchVerified("sysml-wasm.wasm", wasmSha256));
-console.log(`OpenSysML ${version} is in ${target}`);

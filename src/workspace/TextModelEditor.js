@@ -146,7 +146,7 @@ export class TextModelEditor {
      * Renames an element and the references to it:
      * - every use of the name within the scope (e.g. the feature model)
      * - qualified references "owner::name" in the given documents (e.g. shared assets of the product line)
-     * Other references, e.g. strings in metadata, are not changed; OpenSysML reports the ones that break.
+     * Other references, e.g. strings in metadata, are not changed; the SysML engine reports the ones that break.
      */
     renameElement(id, newName, scopeId = id, { documents = [] } = {}) {
         checkName(newName);

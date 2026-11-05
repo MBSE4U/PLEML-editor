@@ -1,4 +1,4 @@
-# Local copy of the OpenSysML engine (tools/fetch-engine.mjs)
+# Local copy of the SysML engine (tools/fetch-engine.mjs)
 vendor/
 # Standalone build (tools/build-standalone.mjs)
 dist/

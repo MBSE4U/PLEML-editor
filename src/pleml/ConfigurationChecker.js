@@ -1,6 +1,6 @@
 // Checks a feature configuration against the feature constraints of its tree.
 //
-// This is the editor's own evaluation of the PLEML semantics on the domain model. The OpenSysML
+// This is the editor's own evaluation of the PLEML semantics on the domain model. The SysML
 // engine checks syntax, names and SysML rules, but does not evaluate the feature constraints.
 //
 // Selection: the features that the configuration sets, plus what they imply:

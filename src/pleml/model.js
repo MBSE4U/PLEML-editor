@@ -1,7 +1,7 @@
 // PLEML domain model of the editor.
 //
 // The views work on this model only. It does not know where the model comes from:
-// the text provider builds it from .sysml files parsed by OpenSysML, a future provider
+// the text provider builds it from .sysml files parsed by the SysML engine, a future provider
 // builds it from the elements of a SysML v2 API (Systems Modeling API) project.
 //
 // id            identity of the element in its source: the qualified name for text,

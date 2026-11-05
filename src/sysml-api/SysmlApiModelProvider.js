@@ -17,8 +17,8 @@
 // The element id is the API's @id (UUID); qualifiedName is the element's qualifiedName.
 // The PLEML library elements must be available to the project (e.g. as a project usage) to resolve the types.
 //
-// Alternative route: let the OpenSysML service (sysml-grpc, @openmbee/opensysml) convert between
-// "api-json" and "sysml" and keep the text-based editor. The WebAssembly engine does not serve conversion.
+// Alternative route: keep the text-based editor and convert between SysML text and the API's JSON with
+// the SysML engine, which reads and writes interchange JSON (Session.fromInterchangeJson, toFullJson).
 
 export class NotImplementedError extends Error {
     constructor(what) {
