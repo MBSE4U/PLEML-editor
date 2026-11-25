@@ -48,6 +48,8 @@ async function download(url, label, { gzip = false } = {}) {
     return bytes.buffer;
 }
 
+const isGzip = buffer => { const b = new Uint8Array(buffer, 0, 2); return b.length === 2 && b[0] === 0x1f && b[1] === 0x8b; };
+
 /**
  * Downloads and verifies the engine files from the first source that delivers all of them.
  * @param {{label: string, files: Object<string, {url: string, gzip: boolean}>}[]} sources
@@ -64,8 +66,13 @@ async function loadFiles(sources, files) {
             for (const [kind, file] of Object.entries(files)) {
                 const { url, gzip } = source.files[kind];
                 let bytes = await download(url, file.path, { gzip });
-                await verify(bytes, file.sha256, file.path);
-                if (file.gzip) bytes = await gunzip(bytes);
+                if (file.gzip && !isGzip(bytes) && file.sha256Decompressed) {
+                    // the web server decompressed the .gz file on the way (Content-Encoding): check the content instead
+                    await verify(bytes, file.sha256Decompressed, file.path);
+                } else {
+                    await verify(bytes, file.sha256, file.path);
+                    if (file.gzip) bytes = await gunzip(bytes);
+                }
                 result[kind] = bytes;
             }
             return result;
@@ -81,7 +88,9 @@ async function start() {
     if (!loaded.module) loaded.module = await WebAssembly.compile(loaded.wasm);
     engine = await core.createEngine(new TextDecoder().decode(loaded.glue), loaded.module, {
         libraryBundle: new TextDecoder().decode(loaded.libraryBundle),
-        libraryPrepared: new Uint8Array(loaded.libraryPrepared),
+        // the prepared snapshot of the release package, or the resolution cache (engine hosted as on mbse4u.com)
+        libraryPrepared: loaded.libraryPrepared ? new Uint8Array(loaded.libraryPrepared) : undefined,
+        libraryCache: loaded.libraryCache ? new Uint8Array(loaded.libraryCache) : undefined,
     });
 }
 
