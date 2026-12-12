@@ -97,6 +97,15 @@ The engine comes from the release asset `sysml-wasm-<version>.tgz` of the packag
 
 If the toolbar shows **SysML engine not available**, click it to see the reason, hints and a Retry button. If the engine fails on a model (a defect in the engine), the editor restarts it and reports the failure in the status bar.
 
+### Hosted on a website (mbse4u.com)
+
+A page can host the editor and replace its settings before `src/main.js` runs, with `window.PLEML_EDITOR_CONFIG` (each top-level key replaces the default, see `src/config.js`). mbse4u.com does this at `/tools/pleml-editor/`:
+- **Engine:** it uses the engine of its SysML v2 checker instead of `vendor/`. That folder has the library's resolution cache (`sysml-library.libcache.gz`) instead of the prepared snapshot, so the file kind is `libraryCache`; `createEngine` accepts either.
+- **Hashes:** the site computes them at build time, also of the decompressed content (`sha256Decompressed`), in case a web server decompresses `.gz` files on the way.
+- **Library and examples:** a copy on the site, so no request goes to jsDelivr.
+
+Test the editor against such an engine folder: `node test/smoke.mjs --pleml <PLEML repository> --engine-dir <folder>`.
+
 ## Architecture
 
 ```

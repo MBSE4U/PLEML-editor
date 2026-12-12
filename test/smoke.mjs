@@ -2,9 +2,11 @@
 //
 // Usage (from the repository root):
 //   node tools/fetch-engine.mjs          (once: the engine package in vendor/)
-//   node test/smoke.mjs [--pleml <PLEML repository>]
+//   node test/smoke.mjs [--pleml <PLEML repository>] [--engine-dir <dir>]
 // The PLEML library, examples and tests are read from the PLEML repository (default: the parent
 // directory, or ../PLEML).
+// --engine-dir: an engine folder as the SysML v2 checker of mbse4u.com hosts it (sysmlv2.js, sysmlv2_bg.wasm.gz,
+// sysml-library.json.gz, sysml-library.libcache.gz) instead of the package in vendor/; used by the website's pipeline.
 
 import { readFileSync, existsSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -22,7 +24,9 @@ import { SNIPPETS, emptyPackage, featureModelDocument } from "../src/pleml/templ
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
-const plemlArg = args[0] === "--pleml" ? args[1] : null;
+const option = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
+const plemlArg = option("--pleml");
+const engineDir = option("--engine-dir");
 const repo = [plemlArg, resolve(root, ".."), resolve(root, "../PLEML")]
     .filter(Boolean).map(d => resolve(d)).find(d => existsSync(resolve(d, "PLEML.sysml")));
 if (!repo) {
@@ -31,6 +35,12 @@ if (!repo) {
 }
 const read = path => readFileSync(resolve(repo, path), "utf8");
 
+const unzip = bytes => (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes);
+const siteFile = name => {
+    const path = resolve(engineDir, name);
+    if (!existsSync(path)) { console.error(`${path} is missing.`); process.exit(2); }
+    return unzip(readFileSync(path));
+};
 const enginePackage = resolve(root, config.engine.sources[0].base);
 const engineFile = kind => {
     const path = resolve(enginePackage, config.engine.files[kind].path);
@@ -41,10 +51,15 @@ const engineFile = kind => {
     const bytes = readFileSync(path);
     return config.engine.files[kind].gzip ? gunzipSync(bytes) : bytes;
 };
-const engine = await createEngine(engineFile("glue").toString("utf8"), engineFile("wasm"), {
-    libraryBundle: engineFile("libraryBundle").toString("utf8"),
-    libraryPrepared: new Uint8Array(engineFile("libraryPrepared")),
-});
+const engine = engineDir
+    ? await createEngine(siteFile("sysmlv2.js").toString("utf8"), siteFile("sysmlv2_bg.wasm.gz"), {
+        libraryBundle: siteFile("sysml-library.json.gz").toString("utf8"),
+        libraryCache: new Uint8Array(siteFile("sysml-library.libcache.gz")),
+    })
+    : await createEngine(engineFile("glue").toString("utf8"), engineFile("wasm"), {
+        libraryBundle: engineFile("libraryBundle").toString("utf8"),
+        libraryPrepared: new Uint8Array(engineFile("libraryPrepared")),
+    });
 const analyze = (_, documents, options) => analyzeWith(engine, documents, options);
 const api = null;
 console.log("engine", engine.version, "· PLEML from", repo);

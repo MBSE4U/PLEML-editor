@@ -35,12 +35,17 @@ export function loadGlue(text) {
  * Starts the engine.
  * @param {string} glueText sysmlv2.js
  * @param {WebAssembly.Module|BufferSource} wasm sysmlv2_bg.wasm, compiled or as bytes
- * @param {{libraryBundle: string, libraryPrepared: Uint8Array}} library the standard library (decompressed)
+ * @param {{libraryBundle: string, libraryPrepared?: Uint8Array, libraryCache?: Uint8Array}} library the standard library
+ *        (decompressed): the source units plus either the prepared snapshot of the release package
+ *        (stdlib/sysml-library.prepared.gz) or its resolution cache (sysml-library.libcache, as the SysML v2 checker
+ *        of mbse4u.com hosts the engine)
  */
-export async function createEngine(glueText, wasm, { libraryBundle, libraryPrepared }) {
+export async function createEngine(glueText, wasm, { libraryBundle, libraryPrepared, libraryCache }) {
     const sysml = loadGlue(glueText);
     await sysml.__wbg_init({ module_or_path: wasm });
-    const library = sysml.PreparedLibrary.fromSnapshot(libraryPrepared, libraryBundle);
+    const library = libraryPrepared
+        ? sysml.PreparedLibrary.fromSnapshot(libraryPrepared, libraryBundle)
+        : new sysml.PreparedLibrary(libraryBundle, libraryCache || undefined);
     return { sysml, library, version: sysml.version() };
 }
 

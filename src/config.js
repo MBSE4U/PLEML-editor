@@ -59,3 +59,9 @@ export const config = {
     // SysML v2 API server for a future version (see src/sysml-api/).
     sysmlApi: { baseUrl: "" },
 };
+
+// A page that hosts the editor can replace settings before src/main.js runs, e.g. the engine files and the library
+// URLs of mbse4u.com/tools/pleml-editor/:  <script>window.PLEML_EDITOR_CONFIG = { engine: {...}, library: {...} };</script>
+// Each top-level key given replaces the default of that key.
+const hosted = globalThis.PLEML_EDITOR_CONFIG;
+if (hosted && typeof hosted === "object") Object.assign(config, hosted);
